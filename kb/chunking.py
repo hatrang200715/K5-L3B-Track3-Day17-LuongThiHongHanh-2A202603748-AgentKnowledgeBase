@@ -45,8 +45,99 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    out: list[dict] = []
+    path: list[tuple[int, str]] = []
+    body_lines: list[str] = []
+    in_code = False
+    title = page["title"]
+    i = 0
+
+    def breadcrumb() -> str:
+        names = [title] + [text for _, text in path]
+        return " > ".join(names)
+
+    def split_body(body: str, limit: int) -> list[str]:
+        if len(body) <= limit:
+            return [body]
+
+        pieces: list[str] = []
+        current = ""
+        paragraphs = re.split(r"\n[ \t]*\n+", body)
+
+        def append_part(part: str) -> None:
+            nonlocal current
+            if not part:
+                return
+            if len(part) <= limit:
+                if current and len(current) + 2 + len(part) > limit:
+                    pieces.append(current)
+                    current = ""
+                current = part if not current else current + "\n\n" + part
+                return
+
+            if current:
+                pieces.append(current)
+                current = ""
+            start = 0
+            while start < len(part):
+                end = min(start + limit, len(part))
+                if end < len(part):
+                    cut = part.rfind(" ", start, end + 1)
+                    if cut > start:
+                        end = cut
+                piece = part[start:end].strip()
+                if piece:
+                    pieces.append(piece)
+                start = end
+                while start < len(part) and part[start].isspace():
+                    start += 1
+
+        for paragraph in paragraphs:
+            append_part(paragraph.strip())
+
+        if current:
+            pieces.append(current)
+        return pieces or [body[:limit]]
+
+    def flush() -> None:
+        nonlocal i
+        crumb = breadcrumb()
+        body = "\n".join(body_lines).strip()
+        if not body:
+            body_lines.clear()
+            return
+
+        body_limit = max(1, max_chars - len(crumb) - 2)
+        for piece in split_body(body, body_limit):
+            text = crumb + "\n\n" + piece
+            out.append(_chunk(page, i, crumb, text))
+            i += 1
+        body_lines.clear()
+
+    for line in page["markdown"].splitlines():
+        if re.match(r"^\s*```", line):
+            in_code = not in_code
+            body_lines.append(line)
+            continue
+
+        if not in_code:
+            heading = _HEADING.match(line)
+            if heading:
+                level = len(heading.group(1))
+                heading_text = heading.group(2).strip()
+                flush()
+
+                if level == 1:
+                    path.clear()
+                else:
+                    path[:] = [(n, text) for n, text in path if n < level]
+                    path.append((level, heading_text))
+                continue
+
+        body_lines.append(line)
+
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
